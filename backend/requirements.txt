@@ -1,0 +1,10 @@
+fastapi
+uvicorn[standard]
+python-multipart
+Jinja2
+torch
+transformers
+datasets
+peft
+accelerate
+bitsandbytes
