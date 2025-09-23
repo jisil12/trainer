@@ -100,7 +100,7 @@ def main():
         print("✗ Backend structure incomplete")
 
     # Check frontend structure
-    frontend_dir = Path("frontend/frontend")
+    frontend_dir = Path("frontend")
     if frontend_dir.exists() and (frontend_dir / "src" / "App.js").exists():
         print("✓ Frontend structure looks good")
     else:

@@ -439,7 +439,7 @@ async def start_training(background_tasks: BackgroundTasks, ...):
 - `GET /api/job-status/{job_id}` → Training progress
 - `GET /api/download-model/{job_id}` → Download results
 
-### Frontend Architecture (`frontend/frontend/src/App.js`)
+### Frontend Architecture (`frontend/src/App.js`)
 
 #### Key Features:
 1. **Real-time Updates**
@@ -500,7 +500,7 @@ pkill -f "uvicorn\|node"
 
 #### 4. Frontend Dependencies
 ```bash
-cd frontend/frontend
+cd frontend
 rm -rf node_modules package-lock.json
 npm install
 ```

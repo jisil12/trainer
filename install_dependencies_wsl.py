@@ -107,7 +107,7 @@ def install_frontend_deps():
     """Install frontend dependencies"""
     print("🎨 Installing frontend dependencies...")
 
-    frontend_dir = Path("frontend/frontend")
+    frontend_dir = Path("frontend")
     if not frontend_dir.exists():
         print("❌ Frontend directory not found!")
         return False

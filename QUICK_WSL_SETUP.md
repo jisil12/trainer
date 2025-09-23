@@ -47,7 +47,7 @@ pip install pandas numpy
 ### Step 3: Install Frontend Dependencies
 ```bash
 # Navigate to frontend and install
-cd frontend/frontend
+cd frontend
 npm install
 cd ../..
 ```
@@ -90,7 +90,7 @@ cd backend
 python -m uvicorn app.main:app --reload
 
 # Terminal 2: Frontend
-cd frontend/frontend
+cd frontend
 npm start
 ```
 

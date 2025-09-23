@@ -17,7 +17,7 @@ This will:
 
 ```
 SmartTrain/
-├── 🎨 frontend/frontend/          # React UI
+├── 🎨 frontend/          # React UI
 ├── 🖥️ backend/                    # FastAPI backend
 ├── 📊 demo_dataset.csv            # Sample training data
 ├── 🚀 start_simple_demo.py        # GUARANTEED demo launcher

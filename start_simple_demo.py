@@ -23,7 +23,7 @@ def run_frontend():
     print("🎨 Starting Frontend...")
     time.sleep(3)  # Give backend time to start
 
-    frontend_dir = Path("frontend/frontend")
+    frontend_dir = Path("frontend")
     if not frontend_dir.exists():
         print("❌ Frontend directory not found!")
         return

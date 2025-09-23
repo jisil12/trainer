@@ -63,6 +63,7 @@ def recommend_method(model_id: str):
 
 
 # --- NEW: Custom Trainer for Knowledge Distillation ---
+# --- FIXED: Custom Trainer for Knowledge Distillation ---
 class DistillationTrainer(Trainer):
     def __init__(self, *args, teacher_model=None, temperature=2.0, alpha=0.5, **kwargs):
         super().__init__(*args, **kwargs)
@@ -73,20 +74,78 @@ class DistillationTrainer(Trainer):
             self.teacher_model.to(self.args.device)
             self.teacher_model.eval()
 
-    def compute_loss(self, model, inputs, return_outputs=False):
+    def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
+        """
+        Robust compute_loss method that handles None values and edge cases
+        """
+        # Ensure labels are present for loss computation
+        if 'labels' not in inputs:
+            # Create labels from input_ids for causal LM
+            inputs['labels'] = inputs['input_ids'].clone()
+        
         student_outputs = model(**inputs)
         student_loss = student_outputs.loss
-        if not self.teacher_model: return student_loss
-        with torch.no_grad():
-            teacher_outputs = self.teacher_model(**inputs)
-            teacher_logits = teacher_outputs.logits
+        
+        # Handle case where student_loss is None
+        if student_loss is None:
+            print("Warning: Student loss is None, falling back to manual computation")
+            # Manually compute loss if not provided
+            if hasattr(student_outputs, 'logits') and 'labels' in inputs:
+                shift_logits = student_outputs.logits[..., :-1, :].contiguous()
+                shift_labels = inputs['labels'][..., 1:].contiguous()
+                loss_fct = torch.nn.CrossEntropyLoss()
+                student_loss = loss_fct(shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1))
+            else:
+                raise ValueError("Cannot compute student loss - no loss in outputs and cannot compute manually")
+        
+        # If no teacher model, just return student loss
+        if not self.teacher_model: 
+            return (student_loss, student_outputs) if return_outputs else student_loss
+        
+        # Compute teacher logits
+        try:
+            with torch.no_grad():
+                teacher_outputs = self.teacher_model(**inputs)
+                teacher_logits = teacher_outputs.logits
+        except Exception as e:
+            print(f"Warning: Teacher model forward pass failed: {e}, using only student loss")
+            return (student_loss, student_outputs) if return_outputs else student_loss
+        
         student_logits = student_outputs.logits
-        distillation_loss = F.kl_div(
-            F.log_softmax(student_logits / self.temperature, dim=-1),
-            F.softmax(teacher_logits / self.temperature, dim=-1),
-            reduction='batchmean'
-        ) * (self.temperature ** 2)
-        combined_loss = (1. - self.alpha) * student_loss + self.alpha * distillation_loss
+        
+        # Ensure logits have the same shape
+        if teacher_logits.shape != student_logits.shape:
+            print(f"Warning: Logits shape mismatch - Teacher: {teacher_logits.shape}, Student: {student_logits.shape}")
+            # If vocab sizes are different, we can't do distillation
+            if teacher_logits.shape[-1] != student_logits.shape[-1]:
+                print("Cannot perform distillation due to vocab size mismatch, using only student loss")
+                return (student_loss, student_outputs) if return_outputs else student_loss
+        
+        # Compute distillation loss using KL divergence
+        try:
+            distillation_loss = F.kl_div(
+                F.log_softmax(student_logits / self.temperature, dim=-1),
+                F.softmax(teacher_logits / self.temperature, dim=-1),
+                reduction='batchmean'
+            ) * (self.temperature ** 2)
+            
+            # Ensure distillation_loss is not None or NaN
+            if distillation_loss is None or torch.isnan(distillation_loss):
+                print("Warning: Distillation loss is None or NaN, using only student loss")
+                return (student_loss, student_outputs) if return_outputs else student_loss
+            
+            # Combine losses
+            combined_loss = (1. - self.alpha) * student_loss + self.alpha * distillation_loss
+            
+            # Final safety check
+            if combined_loss is None or torch.isnan(combined_loss):
+                print("Warning: Combined loss is None or NaN, falling back to student loss")
+                combined_loss = student_loss
+                
+        except Exception as e:
+            print(f"Warning: Error computing distillation loss: {e}, using only student loss")
+            combined_loss = student_loss
+        
         return (combined_loss, student_outputs) if return_outputs else combined_loss
 
 
@@ -152,9 +211,24 @@ def run_real_training(job_id: str, student_model_id: str, dataset_path: str, opt
         jobs[job_id]['status'] = 'PROCESSING_DATASET'
         data = load_dataset("csv", data_files=dataset_path)
 
+        
         def tokenize(examples):
+            """Improved tokenization function that properly handles labels"""
             text = [q + " " + a for q, a in zip(examples['question'], examples['answer'])]
-            return tokenizer(text, truncation=True, padding="max_length", max_length=128)
+            
+            # Tokenize the text
+            tokenized = tokenizer(
+                text, 
+                truncation=True, 
+                padding="max_length", 
+                max_length=128,
+                return_tensors=None  # Return lists, not tensors
+            )
+            
+            # For causal language modeling, labels should be the same as input_ids
+            tokenized['labels'] = tokenized['input_ids'].copy()
+            
+            return tokenized
 
         tokenized_datasets = data.map(tokenize, batched=True, remove_columns=data["train"].column_names)
 
@@ -272,7 +346,7 @@ async def download_model(job_id: str):
 
 
 def run_model_evaluation(job_id: str, student_model_id: str, dataset_path: str):
-    """Run model evaluation in background"""
+    """Run model evaluation in background with proper encoding handling"""
     try:
         print(f"[EVAL] Starting evaluation for job {job_id}")
         jobs[job_id]['eval_status'] = 'RUNNING'
@@ -298,15 +372,17 @@ def run_model_evaluation(job_id: str, student_model_id: str, dataset_path: str):
         summary = evaluator.generate_evaluation_summary(results)
         jobs[job_id]['eval_progress'] = 90
 
-        # Save evaluation results
+        # Save evaluation results with proper encoding
         eval_results_path = os.path.join(output_dir, "evaluation_results.json")
         eval_summary_path = os.path.join(output_dir, "evaluation_summary.md")
 
-        with open(eval_results_path, 'w') as f:
+        # Save JSON results
+        with open(eval_results_path, 'w', encoding='utf-8') as f:
             import json
-            json.dump(results, f, indent=2)
+            json.dump(results, f, indent=2, ensure_ascii=False)
 
-        with open(eval_summary_path, 'w') as f:
+        # Save markdown summary with UTF-8 encoding
+        with open(eval_summary_path, 'w', encoding='utf-8') as f:
             f.write(summary)
 
         jobs[job_id]['eval_status'] = 'COMPLETED'
